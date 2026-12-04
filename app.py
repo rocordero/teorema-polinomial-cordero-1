@@ -1,9 +1,10 @@
 import os
 import time
-from flask import Flask, jsonify, send_from_directory
+from flask import Flask, jsonify, send_from_directory, request
 from calculadora_biprimos import ejecutar_calculo_biprimo
 
 app = Flask(__name__, static_folder=".")
+ACCESS_CODE = os.environ.get("BIPRIME_ACCESS_CODE", "BIPRIMO-1USD-2026")
 
 
 @app.route("/")
@@ -18,6 +19,14 @@ def archivos_estaticos(archivo):
 
 @app.route("/api/generar", methods=["POST"])
 def api_generar():
+    data = request.get_json(silent=True) or {}
+    codigo = (data.get("codigo") or request.headers.get("X-Access-Code") or "").strip()
+
+    if codigo != ACCESS_CODE:
+        return jsonify({
+            "error": "Pago requerido ($1.00 USD). Completa el pago en PayPal e ingresa tu código de acceso."
+        }), 403
+
     inicio = time.perf_counter()
     F1, F2, NP, tiempo_calculo = ejecutar_calculo_biprimo()
     elapsed = tiempo_calculo if tiempo_calculo is not None else (time.perf_counter() - inicio)
