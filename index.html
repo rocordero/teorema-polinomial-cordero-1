@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Calculadora de Biprimos</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <main class="contenedor">
+    <h1>Calculadora de Biprimos</h1>
+    <button id="btn-generar" type="button">Generar F1, F2 y NP</button>
+    <pre id="salida">F1 (0 dígitos) = 
+F2 (0 dígitos) = 
+NP (0 dígitos) = 
+Tiempo de cálculo: </pre>
+  </main>
+
+  <script>
+    const btn = document.getElementById("btn-generar");
+    const salida = document.getElementById("salida");
+
+    btn.addEventListener("click", async () => {
+      btn.disabled = true;
+      salida.textContent = "Calculando...";
+      try {
+        const res = await fetch("/api/generar", { method: "POST" });
+        const data = await res.json();
+
+        const d1 = data.digitos_F1 ?? String(data.F1 || "").length;
+        const d2 = data.digitos_F2 ?? String(data.F2 || "").length;
+        const dnp = data.digitos_NP ?? String(data.NP || "").length;
+
+        salida.textContent =
+`F1 (${d1} dígitos) = ${data.F1}
+F2 (${d2} dígitos) = ${data.F2}
+NP (${dnp} dígitos) = ${data.NP}
+Tiempo de cálculo: ${data.tiempo}`;
+      } catch (e) {
+        salida.textContent = "Error al conectar con el servidor.";
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>

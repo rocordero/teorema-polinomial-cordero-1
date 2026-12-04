@@ -1,0 +1,4 @@
+flask>=3.0.0
+gunicorn>=21.2.0
+sympy>=1.12
+gmpy2>=2.1.5
