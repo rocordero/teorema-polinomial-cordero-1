@@ -5,27 +5,40 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Calculadora de Biprimos</title>
   <link rel="stylesheet" href="styles.css" />
-  <script src="https://www.paypal.com/sdk/js?client-id=ASLQ2fv63GrYABQKL&currency=USD"></script>
+  <style>
+    .badge-teorema {
+      position: fixed;
+      top: 10px;
+      right: 14px;
+      font-size: 0.78rem;
+      color: #64748b;
+      opacity: 0.88;
+      pointer-events: none;
+      z-index: 50;
+    }
+  </style>
+  <script src="https://www.paypal.com/sdk/js?client-id=ASLQd2fv63GrYABQKLjIfePULqmOv34StvMSv6iBkmEyPUGSgnG8TY4qAmHIMYwXteLeH5qnv1492w3f&currency=USD"></script>
 </head>
 <body>
+  <span class="badge-teorema">Teorema Polinomial de Cordero (1)</span>
+
   <main class="contenedor">
     <h1>Calculadora de Biprimos</h1>
-
     <div id="paypal-button-container"></div>
-
     <p>
       <a href="https://www.paypal.com/ncp/payment/Z56XCK4KA49S4" target="_blank" rel="noopener">
         Pagar $1.00 USD en PayPal para generar biprimos
       </a>
     </p>
-
+    <p>
+      Tras completar el pago, el código se ingresará automáticamente (o puedes ingresarlo manualmente) para generar los biprimos.<br />
+      Si necesitas ayuda o soporte después de pagar, escribe a <strong>ronald.come@gmail.com</strong>.
+    </p>
     <p>
       <label for="codigo-acceso">Código de acceso:</label>
-      <input id="codigo-acceso" type="text" placeholder="Ingresa tu código tras pagar $1.00 USD" />
+      <input id="codigo-acceso" type="text" size="36" placeholder="Ingresa tu código tras pagar $1.00 USD" />
     </p>
-
     <button id="btn-generar" type="button">Generar F1, F2 y NP</button>
-
     <pre id="salida">F1 (0 dígitos) = 
 F2 (0 dígitos) = 
 NP (0 dígitos) = 
@@ -89,12 +102,13 @@ Tiempo de cálculo: ${data.tiempo}`;
           btn.disabled = true;
           salida.textContent = "Confirmando pago de $1.00 USD...";
           try {
-            await actions.order.capture();
+            const detalles = await actions.order.capture();
+            const orderId = (detalles && detalles.id) || data.orderID || "";
 
             const res = await fetch("/api/confirmar-pago", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ orderID: data.orderID })
+              body: JSON.stringify({ orderID: orderId })
             });
             const info = await res.json();
 
