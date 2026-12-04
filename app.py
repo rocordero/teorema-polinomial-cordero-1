@@ -1,9 +1,14 @@
+import base64
 import hashlib
 import hmac
+import json
 import os
 import re
 import time
-from flask import Flask, jsonify, send_from_directory, request
+import urllib.error
+import urllib.parse
+import urllib.request
+from flask import Flask, jsonify, request, send_from_directory
 from calculadora_biprimos import ejecutar_calculo_biprimo
 
 app = Flask(__name__, static_folder=".")
@@ -19,6 +24,14 @@ ROTATION_SECRET = os.environ.get(
 
 # Clave opcional para consultar el código vigente de forma privada si configuras ADMIN_CODE_KEY en Render
 ADMIN_CODE_KEY = os.environ.get("ADMIN_CODE_KEY", "").strip()
+
+# Credenciales de PayPal en variables de entorno de Render
+PAYPAL_CLIENT_ID = os.environ.get("PAYPAL_CLIENT_ID", "").strip()
+PAYPAL_CLIENT_SECRET = os.environ.get("PAYPAL_CLIENT_SECRET", "").strip()
+PAYPAL_API_BASE = os.environ.get("PAYPAL_API_BASE", "https://api-m.paypal.com").strip().rstrip("/")
+
+# Registro simple en memoria de órdenes ya canjeadas para evitar doble uso
+ORDENES_CANJEADAS: set[str] = set()
 
 
 def obtener_ventana_actual(ahora: float | None = None) -> int:
@@ -50,6 +63,82 @@ def codigo_acceso_valido(codigo: str) -> bool:
     return codigo_limpio in codigos_vigentes
 
 
+def _solicitud_paypal(metodo: str, ruta: str, token: str | None = None, datos_form: dict | None = None) -> tuple[int, dict]:
+    url = f"{PAYPAL_API_BASE}{ruta}"
+    cuerpo = None
+    headers = {}
+
+    if datos_form is not None:
+        cuerpo = urllib.parse.urlencode(datos_form).encode("utf-8")
+        headers["Content-Type"] = "application/x-www-form-urlencoded"
+    else:
+        headers["Content-Type"] = "application/json"
+
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    else:
+        credenciales = f"{PAYPAL_CLIENT_ID}:{PAYPAL_CLIENT_SECRET}".encode("utf-8")
+        headers["Authorization"] = "Basic " + base64.b64encode(credenciales).decode("utf-8")
+
+    req = urllib.request.Request(url, data=cuerpo, headers=headers, method=metodo)
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            texto = resp.read().decode("utf-8")
+            return resp.status, json.loads(texto) if texto else {}
+    except urllib.error.HTTPError as exc:
+        texto = exc.read().decode("utf-8", errors="replace")
+        try:
+            detalle = json.loads(texto) if texto else {}
+        except json.JSONDecodeError:
+            detalle = {"detalle": texto}
+        return exc.code, detalle
+
+
+def obtener_token_paypal() -> str | None:
+    if not PAYPAL_CLIENT_ID or not PAYPAL_CLIENT_SECRET:
+        return None
+    status, data = _solicitud_paypal(
+        "POST",
+        "/v1/oauth2/token",
+        datos_form={"grant_type": "client_credentials"},
+    )
+    if status == 200:
+        return data.get("access_token")
+    return None
+
+
+def verificar_orden_paypal(order_id: str) -> tuple[bool, str]:
+    token = obtener_token_paypal()
+    if not token:
+        return False, "Falta configurar PAYPAL_CLIENT_ID o PAYPAL_CLIENT_SECRET en el servidor."
+
+    order_id_seguro = urllib.parse.quote(order_id.strip(), safe="")
+    status, orden = _solicitud_paypal("GET", f"/v2/checkout/orders/{order_id_seguro}", token=token)
+    if status != 200 or not isinstance(orden, dict):
+        return False, "No se pudo consultar la orden en PayPal."
+
+    if orden.get("status") != "COMPLETED":
+        return False, f"El pago aún no está completado (estado: {orden.get('status', 'desconocido')})."
+
+    unidades = orden.get("purchase_units") or []
+    if not unidades:
+        return False, "La orden de PayPal no contiene unidades de compra."
+
+    monto = (unidades[0].get("amount") or {})
+    moneda = (monto.get("currency_code") or "").upper()
+    valor_str = (monto.get("value") or "").strip()
+
+    try:
+        valor_num = float(valor_str)
+    except ValueError:
+        return False, "Monto de PayPal inválido."
+
+    if moneda != "USD" or abs(valor_num - 1.0) > 1e-6:
+        return False, f"Se requiere un pago de $1.00 USD (recibido: {valor_str} {moneda})."
+
+    return True, ""
+
+
 @app.route("/")
 def inicio():
     return send_from_directory(".", "index.html")
@@ -78,6 +167,30 @@ def api_codigo_vigente():
         "codigo_anterior": generar_codigo_ventana(ventana - 1),
         "intervalo_segundos": INTERVALO_SEGUNDOS,
         "segundos_restantes": segundos_restantes,
+    })
+
+
+@app.route("/api/confirmar-pago", methods=["POST"])
+def api_confirmar_pago():
+    data = request.get_json(silent=True) or {}
+    order_id = str(data.get("orderID") or "").strip()
+
+    if not order_id:
+        return jsonify({"error": "Falta el identificador de la orden de PayPal (orderID)."}), 400
+
+    if order_id in ORDENES_CANJEADAS:
+        return jsonify({"error": "Esta orden de PayPal ya fue utilizada."}), 409
+
+    valido, motivo = verificar_orden_paypal(order_id)
+    if not valido:
+        return jsonify({"error": motivo}), 400
+
+    ORDENES_CANJEADAS.add(order_id)
+    codigo_actual = generar_codigo_ventana(obtener_ventana_actual())
+
+    return jsonify({
+        "codigo": codigo_actual,
+        "intervalo_segundos": INTERVALO_SEGUNDOS,
     })
 
 
